@@ -17,12 +17,13 @@ export function useConnection() {
   const [activeRightId, setActiveRightId] = useState<string | null>(null);
 
   const addLog = useCallback(
-    (tabId: string, type: LogEntry["type"], content: string) => {
+    (tabId: string, type: LogEntry["type"], content: string, bytes?: number) => {
       const entry: LogEntry = {
         id: crypto.randomUUID(),
         timestamp: new Date().toLocaleTimeString("en-US", { hour12: false }),
         type,
         content,
+        bytes,
       };
       setTabs((current) =>
         current.map((t) =>
@@ -56,12 +57,20 @@ export function useConnection() {
                   .map((b) => b.toString(16).padStart(2, "0").toUpperCase())
                   .join(" ")
               : new TextDecoder().decode(bytes);
-            return { ...t, logs: [...t.logs.slice(-1000), {
-              id: crypto.randomUUID(),
-              timestamp: new Date().toLocaleTimeString("en-US", { hour12: false }),
-              type: "RX" as const,
-              content,
-            }] };
+            return {
+              ...t,
+              rxBytes: (t.rxBytes ?? 0) + bytes.length,
+              logs: [
+                ...t.logs.slice(-1000),
+                {
+                  id: crypto.randomUUID(),
+                  timestamp: new Date().toLocaleTimeString("en-US", { hour12: false }),
+                  type: "RX" as const,
+                  content,
+                  bytes: bytes.length,
+                },
+              ],
+            };
           })
         );
       });
@@ -105,6 +114,8 @@ export function useConnection() {
         baudRate: options.baudRate?.toString(),
         isConnected: true,
         format: "ASCII",
+        txBytes: 0,
+        rxBytes: 0,
         logs: [],
         history: [],
       };
@@ -132,7 +143,14 @@ export function useConnection() {
         return;
       }
       await invoke("send_data", { id: tabId, data });
-      addLog(tabId, "TX", text);
+      setTabs((current) =>
+        current.map((t) =>
+          t.id === tabId
+            ? { ...t, txBytes: (t.txBytes ?? 0) + data.length }
+            : t
+        )
+      );
+      addLog(tabId, "TX", text, data.length);
     },
     [addLog]
   );

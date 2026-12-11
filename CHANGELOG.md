@@ -9,6 +9,7 @@
 - Backend Tauri con conexiones Serial/TCP/UDP en hilos independientes, comandos `connect`/`send_data`/`disconnect` y estado global de conexiones.
 - Listado y búsqueda de puertos seriales disponibles (`list_serial_ports`) en el modal de nueva conexión.
 - Opción para liberar un puerto serial ocupado (`release_serial_port`, termina el proceso que lo retiene) y baudios de 50 a 460800.
+- Contador de bytes TX/RX por sesión y por cada entrada del log.
 
 ### Pendiente
 - Conectar el selector de temas DaisyUI a la UI.

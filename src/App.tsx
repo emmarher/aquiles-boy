@@ -7,11 +7,12 @@ import TerminalPanel from './components/TerminalPanel';
 import ConnectionModal from './components/ConnectionModal';
 import { ConnectionTab, Format, LogEntry, Protocol } from './types';
 
-const makeLog = (type: LogEntry['type'], content: string): LogEntry => ({
+const makeLog = (type: LogEntry['type'], content: string, bytes?: number): LogEntry => ({
   id: crypto.randomUUID(),
   timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
   type,
   content,
+  bytes,
 });
 
 const isPortBusy = (message: string) =>
@@ -69,7 +70,11 @@ function App() {
               : new TextDecoder().decode(bytes);
             return {
               ...t,
-              logs: [...t.logs.slice(-1000), makeLog('RX', content)],
+              rxBytes: (t.rxBytes ?? 0) + bytes.length,
+              logs: [
+                ...t.logs.slice(-1000),
+                makeLog('RX', content, bytes.length),
+              ],
             };
           })
         );
@@ -121,6 +126,8 @@ function App() {
       history: [],
       isConnected: false, // O true si quieres autoconectar
       format: 'ASCII',
+      txBytes: 0,
+      rxBytes: 0,
     };
     setTabs([...tabs, newTab]);
     if (!activeLeftId) setActiveLeftId(newTab.id);
@@ -187,10 +194,19 @@ function App() {
 
     try {
       await invoke('send_data', { id, data });
-      appendLog(id, 'TX', text);
       setTabs((current) =>
         current.map((t) =>
-          t.id === id ? { ...t, history: [...t.history, text] } : t
+          t.id === id
+            ? {
+                ...t,
+                txBytes: (t.txBytes ?? 0) + data.length,
+                logs: [
+                  ...t.logs.slice(-1000),
+                  makeLog('TX', text, data.length),
+                ],
+                history: [...t.history, text],
+              }
+            : t
         )
       );
     } catch (e) {

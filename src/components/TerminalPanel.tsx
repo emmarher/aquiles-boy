@@ -64,6 +64,9 @@ export default function TerminalPanel({ tab, onConnect, onDisconnect, onSend, on
     ERROR: "text-red-500",
   };
 
+  const formatBytes = (n: number) =>
+    n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
+
   return (
     <div className="bg-[#1C1C1E] rounded-2xl p-6 shadow-lg shadow-black/20 flex flex-col h-full overflow-hidden">
       {/* Header del Panel */}
@@ -126,9 +129,12 @@ export default function TerminalPanel({ tab, onConnect, onDisconnect, onSend, on
         </div>
 
         <div className="flex items-center gap-1">
-          <div className="text-right hidden md:block">
-            <span className="text-xs font-semibold text-white">2</span>
-            <span className="text-xs text-gray-400"> of 10</span>
+          <div className="text-right hidden md:block text-xs">
+            <span className="text-gray-400">TX </span>
+            <span className="font-semibold text-purple-400">{formatBytes(tab.txBytes ?? 0)}</span>
+            <span className="text-gray-600"> · </span>
+            <span className="text-gray-400">RX </span>
+            <span className="font-semibold text-cyan-400">{formatBytes(tab.rxBytes ?? 0)}</span>
           </div>
 
           <div className="flex items-center gap-1">
@@ -159,6 +165,9 @@ export default function TerminalPanel({ tab, onConnect, onDisconnect, onSend, on
             <span className="text-gray-600 w-24 shrink-0">[{log.timestamp}]</span>
             <span className={`font-bold ${TYPE_COLORS[log.type]}`}>{log.type}:</span>
             <span className="text-gray-300 break-all whitespace-pre-wrap">{log.content}</span>
+            {log.bytes !== undefined && (
+              <span className="text-gray-600 shrink-0">({log.bytes} B)</span>
+            )}
           </div>
         ))}
         <div className="flex-1" />

@@ -6,6 +6,7 @@ export interface LogEntry {
   timestamp: string;
   type: 'TX' | 'RX' | 'SYSTEM' | 'ERROR';
   content: string;
+  bytes?: number;
 }
 
 export interface ConnectionTab {
@@ -17,6 +18,8 @@ export interface ConnectionTab {
   isConnected: boolean;
   format: Format; // Formato de envío/visualización de la trama
   needsRelease?: boolean; // El puerto está ocupado por otro proceso
+  txBytes: number; // Bytes enviados en la sesión
+  rxBytes: number; // Bytes recibidos en la sesión
   logs: LogEntry[];
   history: string[]; // Para el historial de comandos (Flecha Arriba)
 }
