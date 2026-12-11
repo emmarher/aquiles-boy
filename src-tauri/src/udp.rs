@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use tauri::AppHandle;
 
-use crate::{emit_data, emit_error, emit_status, finish};
+use crate::{emit_data, emit_error, emit_status, emit_tx, finish};
 
 pub fn spawn(
     app: AppHandle,
@@ -39,6 +39,7 @@ pub fn spawn(
                     emit_error(&app, &id, format!("Error UDP send: {e}"));
                     break;
                 }
+                emit_tx(&app, &id, data);
             }
 
             match socket.recv_from(&mut buf) {

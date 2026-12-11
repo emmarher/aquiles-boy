@@ -1,3 +1,4 @@
+mod api;
 mod serial;
 mod tcp;
 mod udp;
@@ -9,13 +10,55 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, Manager};
 
-pub struct ConnectionHandle {
-    tx_write: mpsc::Sender<Vec<u8>>,
-    tx_close: mpsc::Sender<()>,
+pub(crate) struct ConnectionHandle {
+    pub(crate) tx_write: mpsc::Sender<Vec<u8>>,
+    pub(crate) tx_close: mpsc::Sender<()>,
+    pub(crate) protocol: String,
+    pub(crate) address: String,
+}
+
+pub(crate) struct ApiStatus {
+    pub(crate) active: bool,
+    pub(crate) error: Option<String>,
 }
 
 pub struct AppState {
-    connections: Mutex<HashMap<String, ConnectionHandle>>,
+    pub(crate) connections: Mutex<HashMap<String, ConnectionHandle>>,
+    pub(crate) api_token: String,
+    pub(crate) api_port: u16,
+    pub(crate) api_status: Mutex<ApiStatus>,
+}
+
+pub(crate) enum SendError {
+    NotFound,
+    Closed,
+    Unavailable,
+}
+
+impl SendError {
+    pub(crate) fn message(&self) -> &'static str {
+        match self {
+            Self::NotFound => "Conexión no encontrada",
+            Self::Closed => "La conexión se cerró",
+            Self::Unavailable => "No se pudo acceder al estado de las conexiones",
+        }
+    }
+}
+
+pub(crate) fn send_to_connection(
+    state: &AppState,
+    id: &str,
+    data: Vec<u8>,
+) -> Result<(), SendError> {
+    let connections = state
+        .connections
+        .lock()
+        .map_err(|_| SendError::Unavailable)?;
+    let handle = connections.get(id).ok_or(SendError::NotFound)?;
+    handle
+        .tx_write
+        .send(data)
+        .map_err(|_| SendError::Closed)
 }
 
 pub(crate) fn emit_status(app: &AppHandle, id: &str, status: &str) {
@@ -43,6 +86,17 @@ pub(crate) fn emit_data(app: &AppHandle, id: &str, data: Vec<u8>) {
     );
 }
 
+pub(crate) fn emit_tx(app: &AppHandle, id: &str, data: Vec<u8>) {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let _ = app.emit(
+        "data-tx",
+        serde_json::json!({ "id": id, "data": data, "timestamp": timestamp }),
+    );
+}
+
 /// Elimina la conexión del estado al terminar su hilo y avisa al frontend.
 pub(crate) fn finish(app: &AppHandle, id: &str) {
     if let Some(state) = app.try_state::<AppState>() {
@@ -51,6 +105,22 @@ pub(crate) fn finish(app: &AppHandle, id: &str) {
         }
     }
     emit_status(app, id, "disconnected");
+}
+
+fn set_api_error(app: &AppHandle, message: String) {
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut status) = state.api_status.lock() {
+            status.active = false;
+            status.error = Some(message);
+        }
+    }
+}
+
+fn random_token() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[tauri::command]
@@ -75,7 +145,15 @@ fn connect(
 
     let (tx_write, rx_write) = mpsc::channel();
     let (tx_close, rx_close) = mpsc::channel();
-    connections.insert(id.clone(), ConnectionHandle { tx_write, tx_close });
+    connections.insert(
+        id.clone(),
+        ConnectionHandle {
+            tx_write,
+            tx_close,
+            protocol: protocol.clone(),
+            address: address.clone(),
+        },
+    );
 
     match protocol.as_str() {
         "SERIAL" => serial::spawn(app, id, address, baud_rate.unwrap(), rx_write, rx_close),
@@ -92,14 +170,7 @@ fn send_data(
     id: String,
     data: Vec<u8>,
 ) -> Result<(), String> {
-    let connections = state.connections.lock().map_err(|e| e.to_string())?;
-    let handle = connections
-        .get(&id)
-        .ok_or("Conexión no encontrada")?;
-    handle
-        .tx_write
-        .send(data)
-        .map_err(|_| "La conexión se cerró".to_string())
+    send_to_connection(state.inner(), &id, data).map_err(|e| e.message().to_string())
 }
 
 #[tauri::command]
@@ -192,6 +263,17 @@ async fn release_serial_port(_port: String) -> Result<Vec<u32>, String> {
     Err("Liberar puerto no está soportado en este sistema.".into())
 }
 
+#[tauri::command]
+fn api_info(state: tauri::State<AppState>) -> Result<serde_json::Value, String> {
+    let status = state.api_status.lock().map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "port": state.api_port,
+        "token": &state.api_token,
+        "active": status.active,
+        "error": &status.error,
+    }))
+}
+
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -201,17 +283,83 @@ fn greet(name: &str) -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(AppState {
-            connections: Mutex::new(HashMap::new()),
-        })
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let api_port = std::env::var("AQUILES_API_PORT")
+                .ok()
+                .and_then(|value| value.parse::<u16>().ok())
+                .unwrap_or(1430);
+            let api_token = std::env::var("AQUILES_API_TOKEN")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(random_token);
+
+            let (listener, api_status) =
+                match std::net::TcpListener::bind(("127.0.0.1", api_port)) {
+                    Ok(listener) => (
+                        Some(listener),
+                        ApiStatus {
+                            active: true,
+                            error: None,
+                        },
+                    ),
+                    Err(e) => (
+                        None,
+                        ApiStatus {
+                            active: false,
+                            error: Some(format!(
+                                "No se pudo abrir el puerto {api_port} en 127.0.0.1: {e}"
+                            )),
+                        },
+                    ),
+                };
+
+            app.manage(AppState {
+                connections: Mutex::new(HashMap::new()),
+                api_token,
+                api_port,
+                api_status: Mutex::new(api_status),
+            });
+
+            if let Some(listener) = listener {
+                if let Err(e) = listener.set_nonblocking(true) {
+                    set_api_error(
+                        app.handle(),
+                        format!("No se pudo configurar el servidor API: {e}"),
+                    );
+                } else {
+                    let app_handle = app.handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        match tokio::net::TcpListener::from_std(listener) {
+                            Ok(listener) => {
+                                if let Err(e) =
+                                    axum::serve(listener, api::router(app_handle.clone())).await
+                                {
+                                    set_api_error(
+                                        &app_handle,
+                                        format!("El servidor API se detuvo: {e}"),
+                                    );
+                                }
+                            }
+                            Err(e) => set_api_error(
+                                &app_handle,
+                                format!("No se pudo iniciar el servidor API: {e}"),
+                            ),
+                        }
+                    });
+                }
+            }
+
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             greet,
             list_serial_ports,
             release_serial_port,
             connect,
             send_data,
-            disconnect
+            disconnect,
+            api_info
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -2,14 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { ConnectionTab, Format, LogEntry, Protocol } from "../types";
+import { encodeFrame, formatFrame } from "../formats";
 
 type ConnectOptions = { protocol: Protocol; address: string; baudRate?: number };
-
-const hexToBytes = (text: string): number[] | null => {
-  const clean = text.replace(/\s+/g, "");
-  if (!clean || clean.length % 2 !== 0 || /[^0-9a-fA-F]/.test(clean)) return null;
-  return (clean.match(/.{2}/g) ?? []).map((b) => parseInt(b, 16));
-};
 
 export function useConnection() {
   const [tabs, setTabs] = useState<ConnectionTab[]>([]);
@@ -52,11 +47,7 @@ export function useConnection() {
         setTabs((current) =>
           current.map((t) => {
             if (t.id !== id) return t;
-            const content = t.format === "HEX"
-              ? Array.from(bytes)
-                  .map((b) => b.toString(16).padStart(2, "0").toUpperCase())
-                  .join(" ")
-              : new TextDecoder().decode(bytes);
+            const content = formatFrame(bytes, t.format);
             return {
               ...t,
               rxBytes: (t.rxBytes ?? 0) + bytes.length,
@@ -136,12 +127,12 @@ export function useConnection() {
 
   const send = useCallback(
     async (tabId: string, text: string, format: Format) => {
-      const data =
-        format === "HEX" ? hexToBytes(text) : Array.from(new TextEncoder().encode(text));
-      if (!data) {
-        addLog(tabId, "ERROR", 'HEX inválido: usa pares como "FF 01"');
+      const encoded = encodeFrame(text, format);
+      if (!encoded.ok) {
+        addLog(tabId, "ERROR", encoded.error);
         return;
       }
+      const data = encoded.data;
       await invoke("send_data", { id: tabId, data });
       setTabs((current) =>
         current.map((t) =>

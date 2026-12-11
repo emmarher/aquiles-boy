@@ -1,5 +1,5 @@
 export type Protocol = 'SERIAL' | 'TCP' | 'UDP';
-export type Format = 'ASCII' | 'HEX';
+export type Format = 'ASCII' | 'HEX' | 'DEC' | 'BIN';
 
 export interface LogEntry {
   id: string;
@@ -32,4 +32,11 @@ export interface SerialConnectionOptions {
 export interface NetworkConnectionOptions {
   host: string;
   port: string;
+}
+
+export interface ApiInfo {
+  port: number;
+  token: string;
+  active: boolean;
+  error: string | null;
 }

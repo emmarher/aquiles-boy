@@ -1,14 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Play, Square, RefreshCw, Download, Star, MoreHorizontal, Trash2, Unlock } from 'lucide-react';
 import StyledSelect from './StyledSelect';
-import { ConnectionTab, LogEntry } from '../types';
+import { ConnectionTab, Format, LogEntry } from '../types';
+import { FORMAT_HINTS } from '../formats';
 
 interface TerminalPanelProps {
   tab: ConnectionTab;
   onConnect: (id: string) => void;
   onDisconnect: (id: string) => void;
-  onSend: (id: string, text: string, format: 'ASCII' | 'HEX') => void;
-  onFormatChange: (id: string, format: 'ASCII' | 'HEX') => void;
+  onSend: (id: string, text: string, format: Format) => void;
+  onFormatChange: (id: string, format: Format) => void;
   onClearLogs: (id: string) => void;
   onReleasePort: (id: string) => void;
 }
@@ -177,11 +178,13 @@ export default function TerminalPanel({ tab, onConnect, onDisconnect, onSend, on
       <div className="p-3 bg-[#232326] rounded-b-2xl flex items-center gap-3">
         <StyledSelect
           value={tab.format}
-          onChange={(e) => onFormatChange(tab.id, e.target.value as 'ASCII' | 'HEX')}
-          className="w-24"
+          onChange={(e) => onFormatChange(tab.id, e.target.value as Format)}
+          className="w-28"
         >
           <option value="ASCII">ASCII</option>
           <option value="HEX">HEX</option>
+          <option value="DEC">DEC</option>
+          <option value="BIN">BIN</option>
         </StyledSelect>
 
         <input
@@ -189,7 +192,7 @@ export default function TerminalPanel({ tab, onConnect, onDisconnect, onSend, on
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={`Escribe tu comando en ${tab.format}…`}
+          placeholder={`${tab.format}: ${FORMAT_HINTS[tab.format]}`}
           className="flex-1 font-mono bg-[#1C1C1E] text-white placeholder-gray-500 px-3 py-2 rounded-xl focus:bg-[#232326] focus:ring-1 focus:ring-white/10 transition-colors"
           disabled={!tab.isConnected}
         />

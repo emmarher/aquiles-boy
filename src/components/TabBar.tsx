@@ -1,5 +1,4 @@
-import React from 'react';
-import { Inbox, X, Columns } from 'lucide-react';
+import { X, Columns } from 'lucide-react';
 import StyledSelect from './StyledSelect';
 import { ConnectionTab } from '../types';
 

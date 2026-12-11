@@ -10,14 +10,16 @@ Instrucciones para agentes que trabajan en este repositorio.
 
 - `src/` — frontend (React). Ver `src/types.ts` para los tipos compartidos.
 - `src/hooks/useConnection.ts` — capa de comunicación con Tauri (`invoke` + `listen` a eventos `data-rx`, `conn-status`, `conn-error`).
-- `src/components/` — UI: `Sidebar`, `TabBar`, `ConnectionModal`, `TerminalPanel`, `ConsoleView`, `InputArea`.
+- `src/components/` — UI: `Sidebar`, `TabBar`, `ConnectionModal`, `TerminalPanel`, `ApiModal`, `ConsoleView`, `InputArea`.
+- `src/formats.ts` — codificación/decodificación de tramas ASCII, HEX, DEC y BIN.
 - `src/App.tsx` — estado global y cableado.
-- `src-tauri/src/` — backend Rust: `lib.rs` (estado global + comandos), `serial.rs`, `tcp.rs`, `udp.rs` (un hilo por conexión).
+- `src-tauri/src/` — backend Rust: `lib.rs` (estado global + comandos), `serial.rs`, `tcp.rs`, `udp.rs` (un hilo por conexión) y `api.rs` (servidor HTTP local con Axum).
 
 ## Reglas de trabajo
 
 1. **No ejecutar comandos de compilación** (`tsc`, `npm run build`, `cargo build`, etc.) salvo que el usuario lo pida explícitamente.
-2. El backend expone los comandos `connect`, `send_data` y `disconnect`, y emite los eventos `data-rx`, `conn-status` y `conn-error`. Cada conexión corre en su propio hilo; no bloquees el hilo principal.
+2. El backend expone los comandos `connect`, `send_data`, `disconnect`, `api_info`, `list_serial_ports` y `release_serial_port`; emite los eventos `data-rx`, `data-tx`, `conn-status` y `conn-error`. Cada conexión corre en su propio hilo; no bloquees el hilo principal.
+   - API HTTP local (Axum): `GET /api/health`, `GET /api/connections`, `POST /api/send` en `127.0.0.1:1430`. Token Bearer obligatorio salvo en health. Overrides: `AQUILES_API_PORT`, `AQUILES_API_TOKEN`.
 3. `src/App.css` existe pero ya no se importa desde `App.tsx` (se usa `src/index.css`). No borres `App.css` sin consultar.
 4. Mantén cambios mínimos (estilo ponytail): una sola responsabilidad por archivo, sin abstracciones innecesarias.
 5. Si tocas `useConnection.ts`, actualiza también `src/types.ts` si cambian las interfaces.

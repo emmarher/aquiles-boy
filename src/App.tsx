@@ -5,7 +5,9 @@ import Sidebar from './components/Sidebar';
 import TabBar from './components/TabBar';
 import TerminalPanel from './components/TerminalPanel';
 import ConnectionModal from './components/ConnectionModal';
+import ApiModal from './components/ApiModal';
 import { ConnectionTab, Format, LogEntry, Protocol } from './types';
+import { encodeFrame, formatFrame } from './formats';
 
 const makeLog = (type: LogEntry['type'], content: string, bytes?: number): LogEntry => ({
   id: crypto.randomUUID(),
@@ -27,6 +29,7 @@ function App() {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalProtocol, setModalProtocol] = useState<Protocol>('SERIAL');
+  const [isApiOpen, setIsApiOpen] = useState(false);
 
   // Estado para futuros temas (DaisyUI)
   const [theme, setTheme] = useState('aquiles-dark');
@@ -63,17 +66,31 @@ function App() {
         setTabs((current) =>
           current.map((t) => {
             if (t.id !== id) return t;
-            const content = t.format === 'HEX'
-              ? Array.from(bytes)
-                  .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
-                  .join(' ')
-              : new TextDecoder().decode(bytes);
+            const content = formatFrame(bytes, t.format);
             return {
               ...t,
               rxBytes: (t.rxBytes ?? 0) + bytes.length,
               logs: [
                 ...t.logs.slice(-1000),
                 makeLog('RX', content, bytes.length),
+              ],
+            };
+          })
+        );
+      });
+
+      await add<{ id: string; data: number[] }>('data-tx', ({ id, data }) => {
+        const bytes = new Uint8Array(data);
+        setTabs((current) =>
+          current.map((t) => {
+            if (t.id !== id) return t;
+            const content = formatFrame(bytes, t.format);
+            return {
+              ...t,
+              txBytes: (t.txBytes ?? 0) + bytes.length,
+              logs: [
+                ...t.logs.slice(-1000),
+                makeLog('TX', content, bytes.length),
               ],
             };
           })
@@ -180,32 +197,19 @@ function App() {
   };
 
   const handleSend = async (id: string, text: string, format: Format) => {
-    let data: number[];
-    if (format === 'HEX') {
-      const clean = text.replace(/\s+/g, '');
-      if (!clean || clean.length % 2 !== 0 || /[^0-9a-fA-F]/.test(clean)) {
-        appendLog(id, 'ERROR', 'HEX inválido: usa pares como "FF 01"');
-        return;
-      }
-      data = (clean.match(/.{2}/g) ?? []).map((b) => parseInt(b, 16));
-    } else {
-      data = Array.from(new TextEncoder().encode(text));
+    const encoded = encodeFrame(text, format);
+    if (!encoded.ok) {
+      appendLog(id, 'ERROR', encoded.error);
+      return;
     }
+    const data = encoded.data;
 
     try {
       await invoke('send_data', { id, data });
       setTabs((current) =>
         current.map((t) =>
           t.id === id
-            ? {
-                ...t,
-                txBytes: (t.txBytes ?? 0) + data.length,
-                logs: [
-                  ...t.logs.slice(-1000),
-                  makeLog('TX', text, data.length),
-                ],
-                history: [...t.history, text],
-              }
+            ? { ...t, history: [...t.history, text] }
             : t
         )
       );
@@ -250,7 +254,7 @@ function App() {
 
   return (
     <div data-theme={theme} className="flex h-screen w-screen bg-base-100 text-base-content overflow-hidden font-sans">
-      <Sidebar onAddConnection={handleOpenModal} />
+      <Sidebar onAddConnection={handleOpenModal} onOpenApi={() => setIsApiOpen(true)} />
       
       <main className="flex flex-col flex-1 h-full">
         <TabBar 
@@ -321,6 +325,8 @@ function App() {
           onCreate={handleCreateConnection} 
         />
       )}
+
+      {isApiOpen && <ApiModal onClose={() => setIsApiOpen(false)} />}
     </div>
   );
 }
