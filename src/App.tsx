@@ -1,9 +1,21 @@
-import React, { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import Sidebar from './components/Sidebar';
 import TabBar from './components/TabBar';
 import TerminalPanel from './components/TerminalPanel';
 import ConnectionModal from './components/ConnectionModal';
-import { ConnectionTab, Protocol } from './types';
+import { ConnectionTab, Format, LogEntry, Protocol } from './types';
+
+const makeLog = (type: LogEntry['type'], content: string): LogEntry => ({
+  id: crypto.randomUUID(),
+  timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
+  type,
+  content,
+});
+
+const isPortBusy = (message: string) =>
+  /busy|temporarily unavailable|ocupad/i.test(message);
 
 function App() {
   const [tabs, setTabs] = useState<ConnectionTab[]>([]);
@@ -11,30 +23,191 @@ function App() {
   const [activeRightId, setActiveRightId] = useState<string | null>(null);
   const [isSplit, setIsSplit] = useState(false);
   const [focusedPanel, setFocusedPanel] = useState<'left' | 'right'>('left');
-  
+
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalProtocol, setModalProtocol] = useState<Protocol>('SERIAL');
-  
+
   // Estado para futuros temas (DaisyUI)
   const [theme, setTheme] = useState('aquiles-dark');
+
+  const appendLog = useCallback(
+    (tabId: string, type: LogEntry['type'], content: string) => {
+      setTabs((current) =>
+        current.map((t) =>
+          t.id === tabId
+            ? { ...t, logs: [...t.logs.slice(-1000), makeLog(type, content)] }
+            : t
+        )
+      );
+    },
+    []
+  );
+
+  useEffect(() => {
+    // Sin runtime de Tauri (p. ej. Vite en el navegador) no hay eventos IPC.
+    if (!('__TAURI_INTERNALS__' in window)) return;
+
+    let disposed = false;
+    const release: Array<() => void> = [];
+
+    const subscribe = async () => {
+      const add = async <T,>(name: string, onPayload: (payload: T) => void) => {
+        const unlisten = await listen<T>(name, (event) => onPayload(event.payload));
+        if (disposed) unlisten();
+        else release.push(unlisten);
+      };
+
+      await add<{ id: string; data: number[] }>('data-rx', ({ id, data }) => {
+        const bytes = new Uint8Array(data);
+        setTabs((current) =>
+          current.map((t) => {
+            if (t.id !== id) return t;
+            const content = t.format === 'HEX'
+              ? Array.from(bytes)
+                  .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
+                  .join(' ')
+              : new TextDecoder().decode(bytes);
+            return {
+              ...t,
+              logs: [...t.logs.slice(-1000), makeLog('RX', content)],
+            };
+          })
+        );
+      });
+
+      await add<{ id: string; status: string }>('conn-status', ({ id, status }) => {
+        setTabs((current) =>
+          current.map((t) =>
+            t.id === id
+              ? {
+                  ...t,
+                  isConnected: status === 'connected',
+                  needsRelease: status === 'connected' ? false : t.needsRelease,
+                }
+              : t
+          )
+        );
+      });
+
+      await add<{ id: string; message: string }>('conn-error', ({ id, message }) => {
+        appendLog(id, 'ERROR', message);
+        setTabs((current) =>
+          current.map((t) =>
+            t.id === id
+              ? { ...t, isConnected: false, needsRelease: isPortBusy(message) }
+              : t
+          )
+        );
+      });
+    };
+
+    subscribe();
+    return () => {
+      disposed = true;
+      release.forEach((fn) => fn());
+    };
+  }, [appendLog]);
 
   const handleOpenModal = (protocol: Protocol) => {
     setModalProtocol(protocol);
     setIsModalOpen(true);
   };
 
-  const handleCreateConnection = (newTabData: Omit<ConnectionTab, 'id' | 'logs' | 'history' | 'isConnected'>) => {
+  const handleCreateConnection = (newTabData: Omit<ConnectionTab, 'id' | 'logs' | 'history' | 'isConnected' | 'format'>) => {
     const newTab: ConnectionTab = {
       ...newTabData,
       id: crypto.randomUUID(),
       logs: [],
       history: [],
       isConnected: false, // O true si quieres autoconectar
+      format: 'ASCII',
     };
     setTabs([...tabs, newTab]);
     if (!activeLeftId) setActiveLeftId(newTab.id);
     else if (isSplit && !activeRightId) setActiveRightId(newTab.id);
     setIsModalOpen(false);
+  };
+
+  const handleConnect = async (id: string) => {
+    const tab = tabs.find((t) => t.id === id);
+    if (!tab) return;
+    try {
+      await invoke('connect', {
+        id,
+        protocol: tab.protocol,
+        address: tab.address,
+        baudRate: tab.baudRate ? Number(tab.baudRate) : null,
+      });
+    } catch (e) {
+      const message = String(e);
+      appendLog(id, 'ERROR', message);
+      setTabs((current) =>
+        current.map((t) =>
+          t.id === id ? { ...t, needsRelease: isPortBusy(message) } : t
+        )
+      );
+    }
+  };
+
+  const handleReleasePort = async (id: string) => {
+    const tab = tabs.find((t) => t.id === id);
+    if (!tab) return;
+    try {
+      const pids = await invoke<number[]>('release_serial_port', { port: tab.address });
+      appendLog(id, 'SYSTEM', `Puerto liberado (PIDs: ${pids.join(', ')}).`);
+      setTabs((current) =>
+        current.map((t) => (t.id === id ? { ...t, needsRelease: false } : t))
+      );
+      await handleConnect(id);
+    } catch (e) {
+      appendLog(id, 'ERROR', String(e));
+    }
+  };
+
+  const handleDisconnect = async (id: string) => {
+    try {
+      await invoke('disconnect', { id });
+    } catch (e) {
+      appendLog(id, 'ERROR', String(e));
+    }
+  };
+
+  const handleSend = async (id: string, text: string, format: Format) => {
+    let data: number[];
+    if (format === 'HEX') {
+      const clean = text.replace(/\s+/g, '');
+      if (!clean || clean.length % 2 !== 0 || /[^0-9a-fA-F]/.test(clean)) {
+        appendLog(id, 'ERROR', 'HEX inválido: usa pares como "FF 01"');
+        return;
+      }
+      data = (clean.match(/.{2}/g) ?? []).map((b) => parseInt(b, 16));
+    } else {
+      data = Array.from(new TextEncoder().encode(text));
+    }
+
+    try {
+      await invoke('send_data', { id, data });
+      appendLog(id, 'TX', text);
+      setTabs((current) =>
+        current.map((t) =>
+          t.id === id ? { ...t, history: [...t.history, text] } : t
+        )
+      );
+    } catch (e) {
+      appendLog(id, 'ERROR', String(e));
+    }
+  };
+
+  const handleFormatChange = (id: string, format: Format) => {
+    setTabs((current) =>
+      current.map((t) => (t.id === id ? { ...t, format } : t))
+    );
+  };
+
+  const handleClearLogs = (id: string) => {
+    setTabs((current) =>
+      current.map((t) => (t.id === id ? { ...t, logs: [] } : t))
+    );
   };
 
   const handleTabClick = (id: string) => {
@@ -47,6 +220,10 @@ function App() {
   };
 
   const handleCloseTab = (id: string) => {
+    const tab = tabs.find((t) => t.id === id);
+    if (tab?.isConnected) {
+      invoke('disconnect', { id }).catch(() => {});
+    }
     setTabs(tabs.filter(t => t.id !== id));
     if (activeLeftId === id) setActiveLeftId(tabs.find(t => t.id !== id)?.id || null);
     if (activeRightId === id) {
@@ -86,7 +263,12 @@ function App() {
             >
               <TerminalPanel 
                 tab={tabs.find(t => t.id === activeLeftId)!} 
-                onUpdateTab={(updatedTab) => setTabs(tabs.map(t => t.id === updatedTab.id ? updatedTab : t))}
+                onConnect={handleConnect}
+                onDisconnect={handleDisconnect}
+                onSend={handleSend}
+                onFormatChange={handleFormatChange}
+                onClearLogs={handleClearLogs}
+                onReleasePort={handleReleasePort}
               />
             </div>
           )}
@@ -99,7 +281,12 @@ function App() {
               {activeRightId ? (
                 <TerminalPanel 
                   tab={tabs.find(t => t.id === activeRightId)!} 
-                  onUpdateTab={(updatedTab) => setTabs(tabs.map(t => t.id === updatedTab.id ? updatedTab : t))}
+                  onConnect={handleConnect}
+                  onDisconnect={handleDisconnect}
+                  onSend={handleSend}
+                  onFormatChange={handleFormatChange}
+                  onClearLogs={handleClearLogs}
+                  onReleasePort={handleReleasePort}
                 />
               ) : (
                 <div className="flex items-center justify-center h-full text-base-content/50 bg-base-200 rounded-xl border-2 border-dashed border-base-300">

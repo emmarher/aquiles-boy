@@ -15,6 +15,8 @@ export interface ConnectionTab {
   address: string; // Ej: "COM3" o "192.168.1.10:8080"
   baudRate?: string; // Solo para Serial
   isConnected: boolean;
+  format: Format; // Formato de envío/visualización de la trama
+  needsRelease?: boolean; // El puerto está ocupado por otro proceso
   logs: LogEntry[];
   history: string[]; // Para el historial de comandos (Flecha Arriba)
 }

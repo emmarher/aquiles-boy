@@ -24,7 +24,7 @@ src/
 
 ## Backend (`src-tauri/`)
 
-El código Rust vive en `src-tauri/src/`. Los comandos Tauri que el frontend espera (`connection_open`, `connection_close`, `connection_send`) y el evento `aquiles:data` aún no están implementados en Rust.
+El código Rust vive en `src-tauri/src/`. Cada conexión corre en su propio hilo (`serial.rs`, `tcp.rs`, `udp.rs`) y se controla desde `lib.rs` mediante los comandos `connect`, `send_data` y `disconnect`. Los eventos que emite al frontend son `data-rx`, `conn-status` y `conn-error`.
 
 ## Scripts
 

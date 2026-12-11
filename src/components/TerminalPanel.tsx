@@ -1,16 +1,21 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Play, Square, RefreshCw, Download, Star, MoreHorizontal } from 'lucide-react';
+import { Play, Square, RefreshCw, Download, Star, MoreHorizontal, Trash2, Unlock } from 'lucide-react';
 import StyledSelect from './StyledSelect';
 import { ConnectionTab, LogEntry } from '../types';
 
 interface TerminalPanelProps {
   tab: ConnectionTab;
-  onUpdateTab: (updatedTab: ConnectionTab) => void;
+  onConnect: (id: string) => void;
+  onDisconnect: (id: string) => void;
+  onSend: (id: string, text: string, format: 'ASCII' | 'HEX') => void;
+  onFormatChange: (id: string, format: 'ASCII' | 'HEX') => void;
+  onClearLogs: (id: string) => void;
+  onReleasePort: (id: string) => void;
 }
 
-export default function TerminalPanel({ tab, onUpdateTab }: TerminalPanelProps) {
+export default function TerminalPanel({ tab, onConnect, onDisconnect, onSend, onFormatChange, onClearLogs, onReleasePort }: TerminalPanelProps) {
   const [inputText, setInputText] = useState('');
-  const [inputFormat, setInputFormat] = useState<'ASCII' | 'HEX'>('ASCII');
+  const [confirmRelease, setConfirmRelease] = useState(false);
   const consoleRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -20,7 +25,8 @@ export default function TerminalPanel({ tab, onUpdateTab }: TerminalPanelProps) 
   }, [tab.logs]);
 
   const toggleConnection = () => {
-    onUpdateTab({ ...tab, isConnected: !tab.isConnected });
+    if (tab.isConnected) onDisconnect(tab.id);
+    else onConnect(tab.id);
   };
 
   const downloadLogs = () => {
@@ -35,21 +41,10 @@ export default function TerminalPanel({ tab, onUpdateTab }: TerminalPanelProps) 
   };
 
   const handleSend = () => {
-    if (!inputText.trim()) return;
+    const value = inputText.trim();
+    if (!value) return;
 
-    const newLog: LogEntry = {
-      id: crypto.randomUUID(),
-      timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }) + '.' + new Date().getMilliseconds().toString().padStart(3, '0'),
-      type: 'TX',
-      content: inputText,
-    };
-
-    onUpdateTab({
-      ...tab,
-      logs: [...tab.logs.slice(-1000), newLog],
-      history: [...tab.history, inputText],
-    });
-
+    onSend(tab.id, value, tab.format);
     setInputText('');
   };
 
@@ -92,6 +87,37 @@ export default function TerminalPanel({ tab, onUpdateTab }: TerminalPanelProps) 
             {tab.isConnected ? <><Square className="w-4 h-4"/> Desconectar</> : <><Play className="w-4 h-4"/> Conectar</>}
           </button>
 
+          {tab.needsRelease && (
+            confirmRelease ? (
+              <div className="flex items-center gap-1">
+                <span className="text-xs text-warning">¿Terminar el proceso?</span>
+                <button
+                  onClick={() => {
+                    setConfirmRelease(false);
+                    onReleasePort(tab.id);
+                  }}
+                  className="btn btn-sm border-0 rounded-full bg-warning text-black hover:bg-amber-500 px-2"
+                >
+                  Sí
+                </button>
+                <button
+                  onClick={() => setConfirmRelease(false)}
+                  className="btn btn-ghost btn-sm border-0 rounded-full text-gray-300 px-2"
+                >
+                  No
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setConfirmRelease(true)}
+                title="Termina el proceso que tiene ocupado el puerto"
+                className="btn border-0 btn-sm gap-2 px-3 py-1.5 rounded-full bg-warning text-black hover:bg-amber-500 font-medium transition-colors"
+              >
+                <Unlock className="w-4 h-4" /> Liberar
+              </button>
+            )
+          )}
+
           {!tab.isConnected && (
             <button className="text-gray-400 hover:text-white p-1.5 rounded-full border-0" title="Refrescar puertos">
               <RefreshCw className="w-4 h-4" />
@@ -112,6 +138,9 @@ export default function TerminalPanel({ tab, onUpdateTab }: TerminalPanelProps) 
             <button className="text-gray-400 hover:text-white hover:bg-[#2C2C2E] p-1.5 rounded-full transition-colors border-0" title="Más opciones">
               <MoreHorizontal className="w-5 h-5" />
             </button>
+            <button onClick={() => onClearLogs(tab.id)} className="text-gray-400 hover:text-white hover:bg-[#2C2C2E] p-1.5 rounded-full transition-colors border-0" title="Borrar Logs">
+              <Trash2 className="w-5 h-5" />
+            </button>
             <button onClick={downloadLogs} className="text-gray-400 hover:text-white hover:bg-[#2C2C2E] p-1.5 rounded-full transition-colors border-0" title="Descargar Logs">
               <Download className="w-5 h-5" />
             </button>
@@ -129,7 +158,7 @@ export default function TerminalPanel({ tab, onUpdateTab }: TerminalPanelProps) 
           <div key={log.id} className="mb-2 flex gap-2">
             <span className="text-gray-600 w-24 shrink-0">[{log.timestamp}]</span>
             <span className={`font-bold ${TYPE_COLORS[log.type]}`}>{log.type}:</span>
-            <span className="text-gray-300 break-all">{log.content}</span>
+            <span className="text-gray-300 break-all whitespace-pre-wrap">{log.content}</span>
           </div>
         ))}
         <div className="flex-1" />
@@ -138,8 +167,8 @@ export default function TerminalPanel({ tab, onUpdateTab }: TerminalPanelProps) 
       {/* Input Area */}
       <div className="p-3 bg-[#232326] rounded-b-2xl flex items-center gap-3">
         <StyledSelect
-          value={inputFormat}
-          onChange={(e) => setInputFormat(e.target.value as 'ASCII' | 'HEX')}
+          value={tab.format}
+          onChange={(e) => onFormatChange(tab.id, e.target.value as 'ASCII' | 'HEX')}
           className="w-24"
         >
           <option value="ASCII">ASCII</option>
@@ -151,7 +180,7 @@ export default function TerminalPanel({ tab, onUpdateTab }: TerminalPanelProps) 
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={`Escribe tu comando en ${inputFormat}…`}
+          placeholder={`Escribe tu comando en ${tab.format}…`}
           className="flex-1 font-mono bg-[#1C1C1E] text-white placeholder-gray-500 px-3 py-2 rounded-xl focus:bg-[#232326] focus:ring-1 focus:ring-white/10 transition-colors"
           disabled={!tab.isConnected}
         />

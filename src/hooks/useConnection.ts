@@ -3,9 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { ConnectionTab, Format, LogEntry, Protocol } from "../types";
 
-type ConnectOptions =
-  | { protocol: "SERIAL"; port: string; baudRate: string }
-  | { protocol: "TCP" | "UDP"; host: string; port: string };
+type ConnectOptions = { protocol: Protocol; address: string; baudRate?: number };
+
+const hexToBytes = (text: string): number[] | null => {
+  const clean = text.replace(/\s+/g, "");
+  if (!clean || clean.length % 2 !== 0 || /[^0-9a-fA-F]/.test(clean)) return null;
+  return (clean.match(/.{2}/g) ?? []).map((b) => parseInt(b, 16));
+};
 
 export function useConnection() {
   const [tabs, setTabs] = useState<ConnectionTab[]>([]);
@@ -32,50 +36,86 @@ export function useConnection() {
   );
 
   useEffect(() => {
-    let released = false;
-    (async () => {
-      const unlisten = await listen<{
-        tabId: string;
-        type: LogEntry["type"];
-        content: string;
-      }>("aquiles:data", (event) => {
-        if (released) return;
-        const { tabId, type, content } = event.payload;
-        addLog(tabId, type, content);
-      });
-      return () => {
-        released = true;
-        unlisten();
+    let disposed = false;
+    const release: Array<() => void> = [];
+
+    const subscribe = async () => {
+      const add = async <T,>(name: string, onPayload: (payload: T) => void) => {
+        const unlisten = await listen<T>(name, (event) => onPayload(event.payload));
+        if (disposed) unlisten();
+        else release.push(unlisten);
       };
-    })();
+
+      await add<{ id: string; data: number[] }>("data-rx", ({ id, data }) => {
+        const bytes = new Uint8Array(data);
+        setTabs((current) =>
+          current.map((t) => {
+            if (t.id !== id) return t;
+            const content = t.format === "HEX"
+              ? Array.from(bytes)
+                  .map((b) => b.toString(16).padStart(2, "0").toUpperCase())
+                  .join(" ")
+              : new TextDecoder().decode(bytes);
+            return { ...t, logs: [...t.logs.slice(-1000), {
+              id: crypto.randomUUID(),
+              timestamp: new Date().toLocaleTimeString("en-US", { hour12: false }),
+              type: "RX" as const,
+              content,
+            }] };
+          })
+        );
+      });
+
+      await add<{ id: string; status: string }>("conn-status", ({ id, status }) => {
+        setTabs((current) =>
+          current.map((t) =>
+            t.id === id ? { ...t, isConnected: status === "connected" } : t
+          )
+        );
+      });
+
+      await add<{ id: string; message: string }>("conn-error", ({ id, message }) => {
+        addLog(id, "ERROR", message);
+        setTabs((current) =>
+          current.map((t) => (t.id === id ? { ...t, isConnected: false } : t))
+        );
+      });
+    };
+
+    subscribe();
+    return () => {
+      disposed = true;
+      release.forEach((fn) => fn());
+    };
   }, [addLog]);
 
-  const connect = useCallback(async (protocol: Protocol, options: ConnectOptions) => {
-    const id = await invoke<string>("connection_open", {
-      protocol,
-      ...options,
-    });
-    const name =
-      protocol === "SERIAL"
-        ? options.port
-        : `${options.host}:${options.port}`;
-    const newTab: ConnectionTab = {
-      id,
-      name,
-      protocol,
-      address: name,
-      baudRate: protocol === "SERIAL" ? options.baudRate : undefined,
-      isConnected: true,
-      logs: [],
-      history: [],
-    };
-    setTabs((current) => [...current, newTab]);
-    setActiveLeftId(id);
-    return id;
-  }, []);
+  const connect = useCallback(
+    async (id: string, options: ConnectOptions) => {
+      await invoke("connect", {
+        id,
+        protocol: options.protocol,
+        address: options.address,
+        baudRate: options.baudRate ?? null,
+      });
+      const newTab: ConnectionTab = {
+        id,
+        name: options.address,
+        protocol: options.protocol,
+        address: options.address,
+        baudRate: options.baudRate?.toString(),
+        isConnected: true,
+        format: "ASCII",
+        logs: [],
+        history: [],
+      };
+      setTabs((current) => [...current, newTab]);
+      setActiveLeftId(id);
+    },
+    []
+  );
 
   const close = useCallback(async (id: string) => {
-    await invoke("connection_close", { id });
+    await invoke("disconnect", { id });
     setTabs((current) =>
       current.map((t) => (t.id === id ? { ...t, isConnected: false } : t))
     );
@@ -85,7 +125,13 @@ export function useConnection() {
 
   const send = useCallback(
     async (tabId: string, text: string, format: Format) => {
-      await invoke("connection_send", { id: tabId, text, format });
+      const data =
+        format === "HEX" ? hexToBytes(text) : Array.from(new TextEncoder().encode(text));
+      if (!data) {
+        addLog(tabId, "ERROR", 'HEX inválido: usa pares como "FF 01"');
+        return;
+      }
+      await invoke("send_data", { id: tabId, data });
       addLog(tabId, "TX", text);
     },
     [addLog]
