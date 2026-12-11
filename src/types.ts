@@ -1,0 +1,30 @@
+export type Protocol = 'SERIAL' | 'TCP' | 'UDP';
+export type Format = 'ASCII' | 'HEX';
+
+export interface LogEntry {
+  id: string;
+  timestamp: string;
+  type: 'TX' | 'RX' | 'SYSTEM' | 'ERROR';
+  content: string;
+}
+
+export interface ConnectionTab {
+  id: string;
+  name: string;
+  protocol: Protocol;
+  address: string; // Ej: "COM3" o "192.168.1.10:8080"
+  baudRate?: string; // Solo para Serial
+  isConnected: boolean;
+  logs: LogEntry[];
+  history: string[]; // Para el historial de comandos (Flecha Arriba)
+}
+
+export interface SerialConnectionOptions {
+  port: string;
+  baudRate: string;
+}
+
+export interface NetworkConnectionOptions {
+  host: string;
+  port: string;
+}

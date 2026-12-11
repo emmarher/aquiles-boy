@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+@plugin "daisyui" {
+  themes: ["aquiles-dark", "night", "dracula", "business", "light", "cupcake"];
+}
+
+@theme {
+  --font-sans: 'Inter', 'system-ui', 'sans-serif';
+  --font-mono: 'Fira Code', 'JetBrains Mono', 'monospace';
+
+  --color-base-100: #0F0F11;
+  --color-base-200: #1C1C1E;
+  --color-base-300: #2C2C2E;
+  --color-base-content: #FFFFFF;
+  --color-primary: #3B82F6;
+  --color-secondary: #e85a4f;
+  --color-accent: #10B981;
+  --color-neutral: #1C1C1E;
+  --color-info: #3B82F6;
+  --color-success: #10B981;
+  --color-warning: #F59E0B;
+  --color-error: #EF4444;
+
+  --color-surface-base: #0F0F11;
+  --color-surface-card: #1C1C1E;
+  --color-surface-hover: #2C2C2E;
+  --color-surface-active: #3A3A3C;
+
+  --radius-box: 1rem;
+  --radius-btn: 0.5rem;
+  --radius-badge: 1.9rem;
+  --radius-card: 1rem;
+  --radius-pill: 9999px;
+}
