@@ -1,5 +1,4 @@
 import { X, Columns } from 'lucide-react';
-import StyledSelect from './StyledSelect';
 import { ConnectionTab } from '../types';
 
 interface TabBarProps {

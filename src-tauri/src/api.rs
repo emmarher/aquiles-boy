@@ -1,5 +1,5 @@
 use axum::{
-    extract::{rejection::JsonRejection, DefaultBodyLimit, State},
+    extract::{rejection::JsonRejection, DefaultBodyLimit, Query, State},
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -12,18 +12,21 @@ use tauri::{AppHandle, Manager};
 use crate::{send_to_connection, AppState, SendError};
 
 const MAX_BODY_BYTES: usize = 64 * 1024;
+const MAX_PAGE_CHUNKS: usize = 500;
+const MAX_PAGE_BYTES: usize = 256 * 1024;
 
 pub fn router(app: AppHandle) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/connections", get(connections))
+        .route("/api/messages", get(messages))
         .route("/api/send", post(send))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(app)
 }
 
 async fn health() -> Json<Value> {
-    Json(json!({ "ok": true, "service": "aquiles-port" }))
+    Json(json!({ "ok": true, "service": "aquiles-boy" }))
 }
 
 async fn connections(State(app): State<AppHandle>, headers: HeaderMap) -> Response {
@@ -54,6 +57,116 @@ async fn connections(State(app): State<AppHandle>, headers: HeaderMap) -> Respon
         .collect();
 
     Json(json!({ "ok": true, "connections": list })).into_response()
+}
+
+#[derive(Deserialize)]
+struct MessagesQuery {
+    connection_id: String,
+    #[serde(default)]
+    after: Option<u64>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn messages(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    Query(query): Query<MessagesQuery>,
+) -> Response {
+    if !authorized(&app, &headers) {
+        return error_response(StatusCode::UNAUTHORIZED, "Token inválido o ausente.");
+    }
+
+    let state = app.state::<AppState>();
+    let exists = state
+        .connections
+        .lock()
+        .map(|connections| connections.contains_key(&query.connection_id))
+        .unwrap_or(false);
+    if !exists {
+        return error_response(
+            StatusCode::NOT_FOUND,
+            format!("Conexión no encontrada: {}", query.connection_id),
+        );
+    }
+
+    let after = query.after.unwrap_or(0);
+    let limit = query.limit.unwrap_or(100).clamp(1, MAX_PAGE_CHUNKS);
+
+    let page = {
+        let histories = match state.histories.lock() {
+            Ok(histories) => histories,
+            Err(_) => {
+                return error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "No se pudo acceder al historial de la conexión.",
+                )
+            }
+        };
+        let history = histories.get(&query.connection_id);
+        let oldest_seq = history.map_or(1, |h| h.oldest_seq());
+        let head_seq = history.map_or(1, |h| h.next_seq);
+        let dropped = history.map_or(0, |h| h.dropped);
+
+        if after > 0 && after.saturating_add(1) < oldest_seq {
+            return gap_response(oldest_seq, head_seq, dropped);
+        }
+
+        let mut items = Vec::new();
+        let mut bytes = 0;
+        let mut last_seq = after;
+        let mut has_more = false;
+        if let Some(history) = history {
+            for chunk in history.chunks.iter().filter(|chunk| chunk.seq > after) {
+                if items.len() >= limit || bytes + chunk.data.len() > MAX_PAGE_BYTES {
+                    has_more = true;
+                    break;
+                }
+                bytes += chunk.data.len();
+                last_seq = chunk.seq;
+                items.push(json!({
+                    "seq": chunk.seq,
+                    "timestamp": chunk.timestamp,
+                    "data": to_hex(&chunk.data),
+                }));
+            }
+        }
+        (oldest_seq, head_seq, dropped, last_seq, has_more, items)
+    };
+
+    let (oldest_seq, head_seq, dropped, next_seq, has_more, items) = page;
+    Json(json!({
+        "ok": true,
+        "connection_id": query.connection_id,
+        "oldest_seq": oldest_seq,
+        "head_seq": head_seq,
+        "next_seq": next_seq,
+        "dropped": dropped,
+        "has_more": has_more,
+        "messages": items,
+    }))
+    .into_response()
+}
+
+fn gap_response(oldest_seq: u64, head_seq: u64, dropped: u64) -> Response {
+    (
+        StatusCode::GONE,
+        Json(json!({
+            "ok": false,
+            "error": "El cursor quedó atrás del historial retenido: hubo pérdida de datos.",
+            "oldest_seq": oldest_seq,
+            "head_seq": head_seq,
+            "dropped": dropped,
+        })),
+    )
+        .into_response()
+}
+
+fn to_hex(data: &[u8]) -> String {
+    data.iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[derive(Deserialize)]

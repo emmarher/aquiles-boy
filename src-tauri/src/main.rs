@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    aquiles_port_lib::run()
+    aquiles_boy_lib::run()
 }

@@ -3,18 +3,71 @@ mod serial;
 mod tcp;
 mod udp;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, Manager};
 
+/// Presupuesto de historial por conexión; se descarta lo más viejo al llenarse.
+pub(crate) const HISTORY_BYTES: usize = 1024 * 1024;
+
 pub(crate) struct ConnectionHandle {
     pub(crate) tx_write: mpsc::Sender<Vec<u8>>,
     pub(crate) tx_close: mpsc::Sender<()>,
     pub(crate) protocol: String,
     pub(crate) address: String,
+}
+
+pub(crate) struct HistoryChunk {
+    pub(crate) seq: u64,
+    pub(crate) timestamp: u128,
+    pub(crate) data: Vec<u8>,
+}
+
+pub(crate) struct History {
+    pub(crate) chunks: VecDeque<HistoryChunk>,
+    pub(crate) bytes: usize,
+    pub(crate) next_seq: u64,
+    pub(crate) dropped: u64,
+}
+
+impl History {
+    fn new() -> Self {
+        Self {
+            chunks: VecDeque::new(),
+            bytes: 0,
+            next_seq: 1,
+            dropped: 0,
+        }
+    }
+
+    fn push(&mut self, timestamp: u128, data: &[u8]) {
+        if data.len() > HISTORY_BYTES {
+            self.dropped += 1;
+            self.next_seq += 1;
+            return;
+        }
+        while self.bytes + data.len() > HISTORY_BYTES {
+            let Some(old) = self.chunks.pop_front() else {
+                break;
+            };
+            self.bytes -= old.data.len();
+            self.dropped += 1;
+        }
+        self.chunks.push_back(HistoryChunk {
+            seq: self.next_seq,
+            timestamp,
+            data: data.to_vec(),
+        });
+        self.bytes += data.len();
+        self.next_seq += 1;
+    }
+
+    pub(crate) fn oldest_seq(&self) -> u64 {
+        self.chunks.front().map(|c| c.seq).unwrap_or(self.next_seq)
+    }
 }
 
 pub(crate) struct ApiStatus {
@@ -24,6 +77,7 @@ pub(crate) struct ApiStatus {
 
 pub struct AppState {
     pub(crate) connections: Mutex<HashMap<String, ConnectionHandle>>,
+    pub(crate) histories: Mutex<HashMap<String, History>>,
     pub(crate) api_token: String,
     pub(crate) api_port: u16,
     pub(crate) api_status: Mutex<ApiStatus>,
@@ -76,14 +130,42 @@ pub(crate) fn emit_error(app: &AppHandle, id: &str, message: String) {
 }
 
 pub(crate) fn emit_data(app: &AppHandle, id: &str, data: Vec<u8>) {
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+    let timestamp = now_ms();
+    if let Some(state) = app.try_state::<AppState>() {
+        // Evita revivir el historial de una conexión ya cerrada (y sus datos huérfanos).
+        let connected = state
+            .connections
+            .lock()
+            .map(|connections| connections.contains_key(id))
+            .unwrap_or(false);
+        if connected {
+            if let Ok(mut histories) = state.histories.lock() {
+                histories
+                    .entry(id.to_string())
+                    .or_insert_with(History::new)
+                    .push(timestamp, &data);
+            }
+        }
+    }
     let _ = app.emit(
         "data-rx",
         serde_json::json!({ "id": id, "data": data, "timestamp": timestamp }),
     );
+}
+
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+pub(crate) fn clear_history(app: &AppHandle, id: &str) {
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut histories) = state.histories.lock() {
+            histories.remove(id);
+        }
+    }
 }
 
 pub(crate) fn emit_tx(app: &AppHandle, id: &str, data: Vec<u8>) {
@@ -104,6 +186,7 @@ pub(crate) fn finish(app: &AppHandle, id: &str) {
             connections.remove(id);
         }
     }
+    clear_history(app, id);
     emit_status(app, id, "disconnected");
 }
 
@@ -174,12 +257,14 @@ fn send_data(
 }
 
 #[tauri::command]
-fn disconnect(state: tauri::State<AppState>, id: String) -> Result<(), String> {
+fn disconnect(app: AppHandle, state: tauri::State<AppState>, id: String) -> Result<(), String> {
     let mut connections = state.connections.lock().map_err(|e| e.to_string())?;
     let handle = connections
         .remove(&id)
         .ok_or("La conexión no existe")?;
     let _ = handle.tx_close.send(());
+    drop(connections);
+    clear_history(&app, &id);
     Ok(())
 }
 
@@ -316,6 +401,7 @@ pub fn run() {
 
             app.manage(AppState {
                 connections: Mutex::new(HashMap::new()),
+                histories: Mutex::new(HashMap::new()),
                 api_token,
                 api_port,
                 api_status: Mutex::new(api_status),
@@ -363,4 +449,33 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{History, HISTORY_BYTES};
+
+    #[test]
+    fn history_evicts_oldest_and_tracks_gap() {
+        let mut history = History::new();
+        let chunk = vec![0u8; HISTORY_BYTES / 2 + 1];
+        history.push(1, &chunk); // seq 1
+        history.push(2, &chunk); // seq 2, expulsa seq 1
+        assert_eq!(history.next_seq, 3);
+        assert_eq!(history.oldest_seq(), 2);
+        assert_eq!(history.dropped, 1);
+        assert!(history.bytes <= HISTORY_BYTES);
+    }
+
+    #[test]
+    fn history_rejects_oversized_chunk_but_keeps_sequence() {
+        let mut history = History::new();
+        history.push(1, &[1, 2, 3]);
+        history.push(2, &vec![0u8; HISTORY_BYTES + 1]);
+        history.push(3, &[4]);
+        assert_eq!(history.next_seq, 4);
+        assert_eq!(history.dropped, 1);
+        assert_eq!(history.oldest_seq(), 1);
+        assert_eq!(history.chunks.back().unwrap().seq, 3);
+    }
 }

@@ -1,11 +1,13 @@
 export type Protocol = 'SERIAL' | 'TCP' | 'UDP';
 export type Format = 'ASCII' | 'HEX' | 'DEC' | 'BIN';
+export type ViewMode = 'TRADITIONAL' | 'BLOCK';
 
 export interface LogEntry {
   id: string;
   timestamp: string;
   type: 'TX' | 'RX' | 'SYSTEM' | 'ERROR';
-  content: string;
+  content: string; // Texto de SYSTEM/ERROR; vacío en RX/TX (se formatea desde `data`)
+  data?: number[]; // Bytes originales de RX/TX para re-formatear por bloque
   bytes?: number;
 }
 
@@ -17,6 +19,7 @@ export interface ConnectionTab {
   baudRate?: string; // Solo para Serial
   isConnected: boolean;
   format: Format; // Formato de envío/visualización de la trama
+  viewMode: ViewMode; // Vista de la consola: tradicional (líneas) o bloques
   needsRelease?: boolean; // El puerto está ocupado por otro proceso
   txBytes: number; // Bytes enviados en la sesión
   rxBytes: number; // Bytes recibidos en la sesión

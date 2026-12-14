@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Aquiles Boy">
+  <defs>
+    <linearGradient id="badge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1B1D28"/>
+      <stop offset="1" stop-color="#0A0B0F"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#60A5FA"/>
+      <stop offset="1" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="port" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#C9D4E6"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="40" y="40" width="944" height="944" rx="214" fill="url(#badge)"/>
+  <rect x="40" y="40" width="944" height="944" rx="214" fill="none" stroke="#3B82F6" stroke-opacity="0.25" stroke-width="20"/>
+
+  <!-- Escudo de Aquiles: silueta del logotipo -->
+  <path d="M512 208 L780 300 V556 C780 690 664 784 512 838 C360 784 244 690 244 556 V300 Z"
+        fill="url(#shield)" stroke="#BFDBFE" stroke-width="24" stroke-linejoin="round"/>
+
+  <!-- Conector serie D-sub en el centro del escudo -->
+  <rect x="368" y="452" width="288" height="164" rx="38" fill="url(#port)"/>
+  <circle cx="422" cy="534" r="23" fill="#1E3A8A"/>
+  <circle cx="467" cy="534" r="23" fill="#1E3A8A"/>
+  <circle cx="512" cy="534" r="23" fill="#1E3A8A"/>
+  <circle cx="557" cy="534" r="23" fill="#1E3A8A"/>
+  <circle cx="602" cy="534" r="23" fill="#1E3A8A"/>
+
+  <!-- Indicador de enlace activo -->
+  <circle cx="512" cy="712" r="30" fill="#10B981"/>
+</svg>

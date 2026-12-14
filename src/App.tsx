@@ -6,15 +6,21 @@ import TabBar from './components/TabBar';
 import TerminalPanel from './components/TerminalPanel';
 import ConnectionModal from './components/ConnectionModal';
 import ApiModal from './components/ApiModal';
-import { ConnectionTab, Format, LogEntry, Protocol } from './types';
-import { encodeFrame, formatFrame } from './formats';
+import { ConnectionTab, Format, LogEntry, Protocol, ViewMode } from './types';
+import { encodeFrame } from './formats';
 
-const makeLog = (type: LogEntry['type'], content: string, bytes?: number): LogEntry => ({
+const makeLog = (
+  type: LogEntry['type'],
+  content: string,
+  bytes?: number,
+  data?: number[]
+): LogEntry => ({
   id: crypto.randomUUID(),
   timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
   type,
   content,
   bytes,
+  data,
 });
 
 const isPortBusy = (message: string) =>
@@ -32,7 +38,7 @@ function App() {
   const [isApiOpen, setIsApiOpen] = useState(false);
 
   // Estado para futuros temas (DaisyUI)
-  const [theme, setTheme] = useState('aquiles-dark');
+  const [theme] = useState('aquiles-dark');
 
   const appendLog = useCallback(
     (tabId: string, type: LogEntry['type'], content: string) => {
@@ -62,17 +68,16 @@ function App() {
       };
 
       await add<{ id: string; data: number[] }>('data-rx', ({ id, data }) => {
-        const bytes = new Uint8Array(data);
         setTabs((current) =>
           current.map((t) => {
             if (t.id !== id) return t;
-            const content = formatFrame(bytes, t.format);
+            const received = data;
             return {
               ...t,
-              rxBytes: (t.rxBytes ?? 0) + bytes.length,
+              rxBytes: (t.rxBytes ?? 0) + received.length,
               logs: [
                 ...t.logs.slice(-1000),
-                makeLog('RX', content, bytes.length),
+                makeLog('RX', '', received.length, received),
               ],
             };
           })
@@ -80,17 +85,16 @@ function App() {
       });
 
       await add<{ id: string; data: number[] }>('data-tx', ({ id, data }) => {
-        const bytes = new Uint8Array(data);
         setTabs((current) =>
           current.map((t) => {
             if (t.id !== id) return t;
-            const content = formatFrame(bytes, t.format);
+            const sent = data;
             return {
               ...t,
-              txBytes: (t.txBytes ?? 0) + bytes.length,
+              txBytes: (t.txBytes ?? 0) + sent.length,
               logs: [
                 ...t.logs.slice(-1000),
-                makeLog('TX', content, bytes.length),
+                makeLog('TX', '', sent.length, sent),
               ],
             };
           })
@@ -135,7 +139,7 @@ function App() {
     setIsModalOpen(true);
   };
 
-  const handleCreateConnection = (newTabData: Omit<ConnectionTab, 'id' | 'logs' | 'history' | 'isConnected' | 'format'>) => {
+  const handleCreateConnection = (newTabData: Omit<ConnectionTab, 'id' | 'logs' | 'history' | 'isConnected' | 'format' | 'viewMode'>) => {
     const newTab: ConnectionTab = {
       ...newTabData,
       id: crypto.randomUUID(),
@@ -143,6 +147,7 @@ function App() {
       history: [],
       isConnected: false, // O true si quieres autoconectar
       format: 'ASCII',
+      viewMode: 'TRADITIONAL',
       txBytes: 0,
       rxBytes: 0,
     };
@@ -224,6 +229,12 @@ function App() {
     );
   };
 
+  const handleViewModeChange = (id: string, viewMode: ViewMode) => {
+    setTabs((current) =>
+      current.map((t) => (t.id === id ? { ...t, viewMode } : t))
+    );
+  };
+
   const handleClearLogs = (id: string) => {
     setTabs((current) =>
       current.map((t) => (t.id === id ? { ...t, logs: [] } : t))
@@ -287,6 +298,7 @@ function App() {
                 onDisconnect={handleDisconnect}
                 onSend={handleSend}
                 onFormatChange={handleFormatChange}
+                onViewModeChange={handleViewModeChange}
                 onClearLogs={handleClearLogs}
                 onReleasePort={handleReleasePort}
               />
@@ -305,6 +317,7 @@ function App() {
                   onDisconnect={handleDisconnect}
                   onSend={handleSend}
                   onFormatChange={handleFormatChange}
+                  onViewModeChange={handleViewModeChange}
                   onClearLogs={handleClearLogs}
                   onReleasePort={handleReleasePort}
                 />

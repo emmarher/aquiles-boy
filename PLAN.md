@@ -98,7 +98,7 @@ pub struct AppState {
 
 - `pub fn router(app: AppHandle) -> Router` con estado `AppHandle`.
 - Rutas:
-  - `GET /api/health` → `{"ok":true,"service":"aquiles-port"}`; sin token.
+  - `GET /api/health` → `{"ok":true,"service":"aquiles-boy"}`; sin token.
   - `GET /api/connections` → `{"connections":[{"id","protocol","address"}]}`; con token.
   - `POST /api/send` → inyecta bytes; con token.
 

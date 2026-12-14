@@ -1,5 +1,6 @@
 import { Globe, Plus } from 'lucide-react';
 import { Protocol } from '../types';
+import { version } from '../../package.json';
 
 interface SidebarProps {
   onAddConnection: (protocol: Protocol) => void;
@@ -13,10 +14,10 @@ export default function Sidebar({ onAddConnection, onOpenApi }: SidebarProps) {
     <aside className="w-64 bg-[#0F0F11] flex flex-col p-4 h-full">
       {/* Perfil de usuario */}
       <div className="flex items-center gap-3 mb-8">
-        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-400 to-purple-500" />
+        <img src="/aquiles-boy.svg" alt="Aquiles Boy" className="w-10 h-10" />
         <div>
-          <h2 className="text-white font-semibold text-sm">Aquiles</h2>
-          <p className="text-gray-400 text-xs">--</p>
+          <h2 className="text-white font-semibold text-sm">Aquiles Boy</h2>
+          <p className="text-gray-400 text-xs">by emmarher</p>
         </div>
       </div>
 
@@ -40,6 +41,8 @@ export default function Sidebar({ onAddConnection, onOpenApi }: SidebarProps) {
         <Globe className="w-5 h-5 text-primary group-hover:text-white" />
         <span className="font-medium">API local</span>
       </button>
+
+      <p className="text-gray-500 text-xs text-center pt-3">v{version}</p>
     </aside>
   );
 }

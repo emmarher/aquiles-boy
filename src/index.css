@@ -1,12 +1,20 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: 'Terminal F4';
+  src: url('./assets/Terminal F4.ttf') format('truetype');
+  font-display: swap;
+}
+
 @plugin "daisyui" {
   themes: ["aquiles-dark", "night", "dracula", "business", "light", "cupcake"];
 }
 
 @theme {
-  --font-sans: 'Inter', 'system-ui', 'sans-serif';
-  --font-mono: 'Fira Code', 'JetBrains Mono', 'monospace';
+  --font-sans: 'Terminal F4', monospace;
+  --font-mono: 'Terminal F4', monospace;
+  --default-font-family: 'Terminal F4', monospace;
+  --default-mono-font-family: 'Terminal F4', monospace;
 
   --color-base-100: #0F0F11;
   --color-base-200: #1C1C1E;

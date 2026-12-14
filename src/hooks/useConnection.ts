@@ -105,6 +105,7 @@ export function useConnection() {
         baudRate: options.baudRate?.toString(),
         isConnected: true,
         format: "ASCII",
+        viewMode: "TRADITIONAL",
         txBytes: 0,
         rxBytes: 0,
         logs: [],

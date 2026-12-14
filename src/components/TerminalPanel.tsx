@@ -1,8 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Play, Square, RefreshCw, Download, Star, MoreHorizontal, Trash2, Unlock } from 'lucide-react';
+import { Play, Square, RefreshCw, Download, Trash2, Unlock, LayoutGrid, Rows3 } from 'lucide-react';
 import StyledSelect from './StyledSelect';
-import { ConnectionTab, Format, LogEntry } from '../types';
-import { FORMAT_HINTS } from '../formats';
+import MessageBlock from './MessageBlock';
+import ConsoleView from './ConsoleView';
+import { ConnectionTab, Format, ViewMode } from '../types';
+import { FORMAT_HINTS, formatFrame } from '../formats';
 
 interface TerminalPanelProps {
   tab: ConnectionTab;
@@ -10,11 +12,12 @@ interface TerminalPanelProps {
   onDisconnect: (id: string) => void;
   onSend: (id: string, text: string, format: Format) => void;
   onFormatChange: (id: string, format: Format) => void;
+  onViewModeChange: (id: string, mode: ViewMode) => void;
   onClearLogs: (id: string) => void;
   onReleasePort: (id: string) => void;
 }
 
-export default function TerminalPanel({ tab, onConnect, onDisconnect, onSend, onFormatChange, onClearLogs, onReleasePort }: TerminalPanelProps) {
+export default function TerminalPanel({ tab, onConnect, onDisconnect, onSend, onFormatChange, onViewModeChange, onClearLogs, onReleasePort }: TerminalPanelProps) {
   const [inputText, setInputText] = useState('');
   const [confirmRelease, setConfirmRelease] = useState(false);
   const consoleRef = useRef<HTMLDivElement>(null);
@@ -31,7 +34,9 @@ export default function TerminalPanel({ tab, onConnect, onDisconnect, onSend, on
   };
 
   const downloadLogs = () => {
-    const text = tab.logs.map(l => `[${l.timestamp}] ${l.type}: ${l.content}`).join('\n');
+    const text = tab.logs
+      .map(l => `[${l.timestamp}] ${l.type}: ${l.data ? formatFrame(l.data, 'HEX') : l.content}`)
+      .join('\n');
     const blob = new Blob([text], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -56,13 +61,6 @@ export default function TerminalPanel({ tab, onConnect, onDisconnect, onSend, on
       const lastCmd = tab.history[tab.history.length - 1];
       if (lastCmd) setInputText(lastCmd);
     }
-  };
-
-  const TYPE_COLORS: Record<LogEntry["type"], string> = {
-    TX: "text-purple-400",
-    RX: "text-cyan-400",
-    SYSTEM: "text-yellow-400",
-    ERROR: "text-red-500",
   };
 
   const formatBytes = (n: number) =>
@@ -130,7 +128,7 @@ export default function TerminalPanel({ tab, onConnect, onDisconnect, onSend, on
         </div>
 
         <div className="flex items-center gap-1">
-          <div className="text-right hidden md:block text-xs">
+          <div className="text-right hidden md:block text-md">
             <span className="text-gray-400">TX </span>
             <span className="font-semibold text-purple-400">{formatBytes(tab.txBytes ?? 0)}</span>
             <span className="text-gray-600"> · </span>
@@ -139,11 +137,15 @@ export default function TerminalPanel({ tab, onConnect, onDisconnect, onSend, on
           </div>
 
           <div className="flex items-center gap-1">
-            <button className="text-gray-400 hover:text-white hover:bg-[#2C2C2E] p-1.5 rounded-full transition-colors border-0" title="Favorito">
-              <Star className="w-5 h-5 text-yellow-500" />
-            </button>
-            <button className="text-gray-400 hover:text-white hover:bg-[#2C2C2E] p-1.5 rounded-full transition-colors border-0" title="Más opciones">
-              <MoreHorizontal className="w-5 h-5" />
+            <button
+              onClick={() =>
+                onViewModeChange(tab.id, tab.viewMode === 'BLOCK' ? 'TRADITIONAL' : 'BLOCK')
+              }
+              className="text-gray-400 hover:text-white hover:bg-[#2C2C2E] p-1.5 rounded-full transition-colors border-0"
+              title={tab.viewMode === 'BLOCK' ? 'Ver como líneas' : 'Ver como bloques'}
+              aria-pressed={tab.viewMode === 'BLOCK'}
+            >
+              {tab.viewMode === 'BLOCK' ? <Rows3 className="w-5 h-5" /> : <LayoutGrid className="w-5 h-5" />}
             </button>
             <button onClick={() => onClearLogs(tab.id)} className="text-gray-400 hover:text-white hover:bg-[#2C2C2E] p-1.5 rounded-full transition-colors border-0" title="Borrar Logs">
               <Trash2 className="w-5 h-5" />
@@ -161,17 +163,15 @@ export default function TerminalPanel({ tab, onConnect, onDisconnect, onSend, on
         className="flex-1 bg-[#0F0F11] p-4 font-mono text-sm overflow-y-auto mb-4"
         style={{ scrollbarWidth: 'thin' }}
       >
-        {tab.logs.map((log) => (
-          <div key={log.id} className="mb-2 flex gap-2">
-            <span className="text-gray-600 w-24 shrink-0">[{log.timestamp}]</span>
-            <span className={`font-bold ${TYPE_COLORS[log.type]}`}>{log.type}:</span>
-            <span className="text-gray-300 break-all whitespace-pre-wrap">{log.content}</span>
-            {log.bytes !== undefined && (
-              <span className="text-gray-600 shrink-0">({log.bytes} B)</span>
-            )}
+        {tab.viewMode === 'BLOCK' ? (
+          <div className="flex flex-wrap content-start gap-2">
+            {tab.logs.map((log) => (
+              <MessageBlock key={log.id} entry={log} defaultFormat={tab.format} />
+            ))}
           </div>
-        ))}
-        <div className="flex-1" />
+        ) : (
+          <ConsoleView logs={tab.logs} format={tab.format} />
+        )}
       </div>
 
       {/* Input Area */}

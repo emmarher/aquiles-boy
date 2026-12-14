@@ -37,6 +37,7 @@ export default function ApiModal({ onClose }: ApiModalProps) {
   const examples = [
     `curl -s ${base}/api/health`,
     `curl -s -H "Authorization: Bearer ${token}" ${base}/api/connections`,
+    `curl -s -H "Authorization: Bearer ${token}" "${base}/api/messages?connection_id=ID&after=0&limit=100"`,
     `curl -s -X POST ${base}/api/send -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" -d '{"connection_id":"ID","data":"AT+CSQ","format":"ascii"}'`,
     `curl -s -X POST ${base}/api/send -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" -d '{"connection_id":"ID","data":"41 54 0D 0A","format":"hex"}'`,
     `curl -s -X POST ${base}/api/send -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" -d '{"connection_id":"ID","data":"65 84 13 10","format":"dec"}'`,
